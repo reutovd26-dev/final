@@ -1,0 +1,24 @@
+[flake8]
+exclude = .git,.venv,venv,__pycache__,build,dist,.pytest_cache,htmlcov
+max-line-length = 120
+extend-ignore = E203, E117, E201, W503
+per-file-ignores =
+    # web/app.py, desktop_app.py, src/evaluate.py, src/train.py:
+    # импорты после sys.path манипуляций — осознанная структура
+    web/app.py:E402
+    desktop_app.py:E402
+    src/evaluate.py:E402
+    src/train.py:E402
+    train.py:E402
+    evaluate.py:E402
+    detect.py:E402
+    ingest.py:E402
+    export_onnx.py:E402
+    run_all.py:E402
+    generate_data.py:E402
+    migrate_checkpoint.py:E402
+    experiments.py:E402
+    experiments_baselines.py:E402
+    benchmark.py:E402
+    retrain.py:E402
+    tests/*:E402

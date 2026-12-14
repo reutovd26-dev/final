@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install lint tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "flake8>=7,<8"
+      - name: flake8
+        run: python -m flake8 . --count --statistics
+      - name: compileall
+        run: python -m compileall -q desktop_app.py desktop_window.py src web config.py
+
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Test with coverage
+        run: |
+          python -m pytest -q \
+            --cov=src --cov=config --cov=desktop_app --cov=desktop_window \
+            --cov-report=term --cov-report=xml:coverage.xml --cov-report=json:coverage.json \
+            --cov-fail-under=80
+      - name: Per-module coverage
+        run: python tools/check_coverage.py coverage.json
+      - name: Latency benchmark (p99 <= 100 ms)
+        run: python benchmark.py --check
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            coverage.xml
+            coverage.json
+
+  build-onnx:
+    name: Export ONNX
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+      - name: Export default model
+        run: |
+          python export_onnx.py --service default test -s models/default/model.onnx
+      - name: Upload ONNX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-onnx
+          path: |
+            models/default/model.onnx
+            models/default/model_onnx.json
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    needs: [lint, test, build-onnx]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        if: github.event_name != 'pull_request'
+        with:
+          context: .
+          push: true
+          load: true
+          tags: |
+            ghcr.io/reutovd26-dev/buils14:latest
+            ghcr.io/reutovd26-dev/buils14:${{ github.sha }}
+      - name: Build image for pull request
+        uses: docker/build-push-action@v6
+        if: github.event_name == 'pull_request'
+        with:
+          context: .
+          push: false
+          load: true
+          tags: anomaly-detector:ci
+      - name: Smoke test container
+        run: |
+          docker run -d --name anomaly-detector -p 5000:5000 \
+            ghcr.io/reutovd26-dev/buils14:latest 2>/dev/null || \
+            docker run -d --name anomaly-detector -p 5000:5000 anomaly-detector:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:5000/api/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs anomaly-detector
+          exit 1
+      - name: Stop container
+        if: always()
+        run: docker rm -f anomaly-detector || true

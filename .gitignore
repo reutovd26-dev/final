@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# PyInstaller / сборка десктопа
+build/
+dist/
+*.spec.bak
+
+# Виртуальные окружения
+.venv/
+venv/
+
+# Локальные артефакты и секреты
+.env
+*.log
+reports/*.tmp
+
+# OS
+.DS_Store
+Thumbs.db
